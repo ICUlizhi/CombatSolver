@@ -446,6 +446,7 @@ internal static class HotPlanMaterializer
             ProjectedDeathSaveUseCount = finalSummary.DeathSaveUseCount,
             GrowthHpCredit = finalSummary.GrowthHpCredit,
             PotionInventoryCreditHp = finalSummary.PotionInventoryCreditHp,
+            WuppyHp = finalSummary.WuppyHp,
             GrowthRewards = realizedGrowth,
             RelicCounters = realizedRelicCounters,
             ForfeitsEncounterGold = finalSummary.ForfeitsGold,

@@ -14,6 +14,8 @@ internal static class HotSearchConstants
     public const int HpFixedScale = 100;
     public const int MaxHpGainWeightCenti = 200;       // 2.00 persistent HP per permanent +1 MaxHP (e.g. FruitJuice)
     public const int MaxHpLossWeightCenti = 100;       // 1.00 persistent HP per permanent -1 MaxHP
+    public const int WuppyHpWeightCenti = 70;          // 0.70 persistent HP per Wuppy HP (cross-combat pre-block powered-attack shield)
+    public const int WuppyDisabledPenaltyCenti = 1200; // 12 HP extra penalty when Wuppy ends at 0 HP (stays disabled until rest-site Restore)
     public const int RunEndingPotionTieBreakCenti = 50;// 0.50 HP tie-break on Final Boss (potions expire after fight)
     public const int ReplacedPotionFloorCenti = 50;    // 0.50 HP floor after replacement credit (never waste for 0 gain)
     public const int MaxBeamWidth = 640;
@@ -109,6 +111,8 @@ internal readonly struct HotSearchPolicy
     public readonly int StartTurnNumber;
     public readonly int InitialPlayerHp;
     public readonly int InitialPlayerMaxHp;
+    public readonly int InitialWuppyHp;
+    public readonly int InitialWuppyMaxHp;
     public readonly int InitialEnemyCount;
     public readonly int InitialLiveDeckCount;
     public readonly int InitialUpgradedCardCount;
@@ -232,6 +236,8 @@ internal readonly struct HotSearchPolicy
         StartTurnNumber = root.StartTurnNumber;
         InitialPlayerHp = root.InitialPlayerHp;
         InitialPlayerMaxHp = root.InitialPlayerMaxHp;
+        InitialWuppyHp = (rootState.CombatFlags & HotCombatFlags.HasWuppy) != 0 ? Math.Max(0, rootState.Wuppy.CurrentHp) : 0;
+        InitialWuppyMaxHp = (rootState.CombatFlags & HotCombatFlags.HasWuppy) != 0 ? Math.Max(0, rootState.Wuppy.MaxHp) : 0;
         InitialEnemyCount = rootState.RosterCount;
         InitialLiveDeckCount = rootState.HandCount + rootState.DrawCount + rootState.DiscardCount;
         int initUpgraded = 0;
@@ -750,7 +756,9 @@ internal readonly struct HotSearchPolicy
         bool hasPaelsTears = false,
         bool hasIceCream = false,
         int maxDegreeOfParallelism = 1,
-        int transpositionEntryLimit = 65_536)
+        int transpositionEntryLimit = 65_536,
+        int initialWuppyHp = 0,
+        int initialWuppyMaxHp = 0)
     {
         this = default;
         EffectivePotionPolicy = effectivePotionPolicy;
@@ -809,6 +817,8 @@ internal readonly struct HotSearchPolicy
         StartTurnNumber = startTurnNumber;
         InitialPlayerHp = initialPlayerHp;
         InitialPlayerMaxHp = initialPlayerMaxHp;
+        InitialWuppyHp = Math.Max(0, initialWuppyHp);
+        InitialWuppyMaxHp = Math.Max(0, initialWuppyMaxHp);
         InitialEnemyCount = initialEnemyCount;
         InitialLiveDeckCount = initialLiveDeckCount;
         HasPaelsTears = hasPaelsTears;
@@ -861,13 +871,17 @@ internal readonly struct HotSearchPolicy
         int[]? potionCarryHp = null,
         ushort zeroCostOptionalSlotMask = 0,
         bool canSubtreeBecomeBounded = false,
-        bool includeTurnSetup = false)
+        bool includeTurnSetup = false,
+        int initialWuppyHp = 0,
+        int initialWuppyMaxHp = 0)
     {
         this = default;
         IncludeTurnSetup = includeTurnSetup;
         StartTurnNumber = startTurnNumber;
         InitialPlayerHp = initialPlayerHp;
         InitialPlayerMaxHp = initialPlayerMaxHp;
+        InitialWuppyHp = Math.Max(0, initialWuppyHp);
+        InitialWuppyMaxHp = Math.Max(0, initialWuppyMaxHp);
         BattleHpLostSoFar = battleHpLostSoFar;
         BattlePotionsUsedSoFar = battlePotionsUsedSoFar;
         AcceptableBattleHpLoss = acceptableBattleHpLoss;
@@ -1012,6 +1026,8 @@ internal readonly struct HotSearchPolicy
         StartTurnNumber = Math.Max(1, (int)rootState.PlayerTurnNumber);
         InitialPlayerHp = rootState.Player.CurrentHp;
         InitialPlayerMaxHp = rootState.Player.MaxHp;
+        InitialWuppyHp = (rootState.CombatFlags & HotCombatFlags.HasWuppy) != 0 ? Math.Max(0, rootState.Wuppy.CurrentHp) : 0;
+        InitialWuppyMaxHp = (rootState.CombatFlags & HotCombatFlags.HasWuppy) != 0 ? Math.Max(0, rootState.Wuppy.MaxHp) : 0;
         InitialEnemyCount = rootState.RosterCount;
         InitialLiveDeckCount = rootState.HandCount + rootState.DrawCount + rootState.DiscardCount;
         RequiredGrowthCounts = [];
@@ -1452,6 +1468,7 @@ internal readonly struct HotSearchPolicy
                 | ((ulong)(uint)InitialPlayerHp << 16)
                 | ((ulong)(uint)InitialPlayerMaxHp << 32)
                 | ((ulong)(uint)BattleHpLostSoFar << 48))) * 0x94D049BB133111EBUL;
+            h = (h ^ ((ulong)(uint)InitialWuppyHp | ((ulong)(uint)InitialWuppyMaxHp << 32))) * 0xBF58476D1CE4E5B9UL;
             h = (h ^ ((ulong)(uint)(BrightestFlameEffectiveMaxHpLimit ?? -1)
                 | ((ulong)(ushort)InitialUpgradedCardCount << 32)
                 | ((ulong)(ushort)InitialLiveDeckCount << 48))) * 0xBF58476D1CE4E5B9UL;
@@ -1571,6 +1588,7 @@ internal readonly record struct HotRouteKey(
     public int NetPotionOpportunityCostCenti { get; init; }
     public byte OptionalPaidPotionCount { get; init; }
     public int EndPlayerMaxHp { get; init; }
+    public int EndWuppyHp { get; init; }
     public ushort AlchemizeCount { get; init; }
     public byte EmptyPotionSlots { get; init; }
     public byte RouteTurn { get; init; }
@@ -1660,7 +1678,9 @@ internal static class HotRouteQuality
         int relicHealingHpCredit = 0,
         int feedMaxHpExcluded = 0,
         int deathSaveUseCount = -1,
-        int potionInventoryCreditHp = 0)
+        int potionInventoryCreditHp = 0,
+        int endWuppyHp = 0,
+        int initialWuppyHp = 0)
     {
         long hpScale = PersistentHpScale(bossHpRelief);
         long deathSaveHp = Math.Max(0L, (long)deathSaveHpRestored);
@@ -1687,9 +1707,35 @@ internal static class HotRouteQuality
             + maxHpGainCreditCenti
             - maxHpLossPenaltyCenti
             + totalStrategicCredit * HotSearchConstants.HpFixedScale
-            - deathSavePenaltyCenti;
+            - deathSavePenaltyCenti
+            + ComputeWuppyDeltaCenti(endWuppyHp, initialWuppyHp, bossHpRelief);
 
         return (int)Math.Clamp(totalCenti, int.MinValue + 1L, int.MaxValue);
+    }
+
+    private static long WuppyStateValueAtNormalScale(int wuppyHp)
+    {
+        int hp = Math.Max(0, wuppyHp);
+        return (long)hp * HotSearchConstants.WuppyHpWeightCenti
+            - (hp == 0 ? HotSearchConstants.WuppyDisabledPenaltyCenti : 0L);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long ComputeWuppyDeltaCenti(int endWuppyHp, int initialWuppyHp, BossHpRelief bossHpRelief)
+    {
+        if (endWuppyHp == initialWuppyHp)
+            return 0L;
+        long deltaNormalCenti = WuppyStateValueAtNormalScale(endWuppyHp) - WuppyStateValueAtNormalScale(initialWuppyHp);
+        long hpScale = PersistentHpScale(bossHpRelief);
+        return (deltaNormalCenti * hpScale) / HotSearchConstants.HpFixedScale;
+    }
+
+    internal static long MaxWuppyDeltaCenti(in HotSearchPolicy policy)
+    {
+        if (policy.InitialWuppyHp <= 0 && policy.InitialWuppyMaxHp <= 0)
+            return 0L;
+        int maxEndHp = Math.Max(policy.InitialWuppyHp, policy.InitialWuppyMaxHp);
+        return ComputeWuppyDeltaCenti(maxEndHp, policy.InitialWuppyHp, policy.StrategicBossHpRelief);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1729,7 +1775,9 @@ internal static class HotRouteQuality
             ignoreLongTermRewards: policy.IgnoreLongTermRewards,
             relicHpCredit: node.RelicHpCredit,
             relicHealingHpCredit: node.RelicHealingHpCredit,
-            feedMaxHpExcluded: feedMaxHpExcluded);
+            feedMaxHpExcluded: feedMaxHpExcluded,
+            endWuppyHp: node.WuppyHp,
+            initialWuppyHp: policy.InitialWuppyHp);
 
         int netPotionCostCenti = HotPotionPolicy.ComputeNetPotionOpportunityCostCenti(
             node.PotionStrategicCost,
@@ -1767,6 +1815,7 @@ internal static class HotRouteQuality
             NetPotionOpportunityCostCenti = netPotionCostCenti,
             OptionalPaidPotionCount = node.OptionalPaidPotionCount,
             EndPlayerMaxHp = endPlayerMaxHp,
+            EndWuppyHp = node.WuppyHp,
             AlchemizeCount = node.AlchemizeCount,
             EmptyPotionSlots = node.EmptyPotionSlots,
             RouteTurn = node.Turn,
@@ -1841,6 +1890,7 @@ internal static class HotRouteQuality
                     ? (byte)Math.Clamp(result.ExplicitPotionCount, 0, byte.MaxValue)
                     : (byte)0,
                 EndPlayerMaxHp = snap.PlayerMaxHp,
+                EndWuppyHp = q.EndWuppyHp ?? snap.WuppyHp,
                 RouteTurn = (byte)Math.Clamp(result.DeathTurn ?? result.CombatEndedTurn ?? snap.Turn, 0, byte.MaxValue),
                 IsEventDefeat = isEventDefeat,
                 RelicHpCredit = relicHpCredit,
@@ -1877,7 +1927,9 @@ internal static class HotRouteQuality
             ignoreLongTermRewards: policy.IgnoreLongTermRewards,
             relicHpCredit: relicHpCredit,
             relicHealingHpCredit: relicHealingHpCredit,
-            feedMaxHpExcluded: snapFeedMaxHpExcluded);
+            feedMaxHpExcluded: snapFeedMaxHpExcluded,
+            endWuppyHp: snap.WuppyHp,
+            initialWuppyHp: policy.InitialWuppyHp);
 
         int potionCostCenti = (int)Math.Min((long)Math.Max(0, result.PotionHpRequired) * HotSearchConstants.HpFixedScale, int.MaxValue);
 
@@ -1911,6 +1963,7 @@ internal static class HotRouteQuality
                 ? (byte)Math.Clamp(result.ExplicitPotionCount, 0, byte.MaxValue)
                 : (byte)0,
             EndPlayerMaxHp = snap.PlayerMaxHp,
+            EndWuppyHp = snap.WuppyHp,
             RouteTurn = (byte)Math.Clamp(result.DeathTurn ?? result.CombatEndedTurn ?? snap.Turn, 0, byte.MaxValue),
             IsEventDefeat = isEventDefeat,
             RelicHpCredit = relicHpCredit,
@@ -2128,6 +2181,7 @@ internal static class HotRouteQuality
             OptionalPaidPotionCount = key.OptionalPaidPotionCount,
             PlayerHp = key.PlayerHp,
             EndPlayerMaxHp = key.EndPlayerMaxHp,
+            EndWuppyHp = key.EndWuppyHp,
             RouteTurn = key.RouteTurn,
             OnlyDeathRoutesFound = !key.Survives,
         };
@@ -2401,7 +2455,7 @@ internal static class HotEconomicUpperBounds
             }
         }
 
-        return bestHpPart + ComputeMaxHpTermCenti(clampedMaxHp, in policy);
+        return bestHpPart + ComputeMaxHpTermCenti(clampedMaxHp, in policy) + HotRouteQuality.MaxWuppyDeltaCenti(in policy);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

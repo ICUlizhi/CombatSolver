@@ -1148,6 +1148,7 @@ internal sealed class HotRolloutEvaluator : IDisposable
             HpLost = summary.HpLost,
             HpRecovered = summary.HpRecovered,
             PlayerHp = summary.PlayerHp,
+            WuppyHp = summary.WuppyHp,
             EnemyHp = summary.EnemyHpSum,
             PlayerMaxHpDelta = (short)Math.Clamp(policy.InitialPlayerMaxHp - summary.PlayerMaxHp, short.MinValue, short.MaxValue),
             OutstandingStolen = (short)Math.Clamp(summary.OutstandingStolen, 0, short.MaxValue),
@@ -1523,7 +1524,9 @@ internal sealed class HotRolloutEvaluator : IDisposable
                 ignoreLongTermRewards: policy.IgnoreLongTermRewards,
                 relicHpCredit: summary.RelicHpCredit,
                 relicHealingHpCredit: summary.RelicHealingHpCredit,
-                feedMaxHpExcluded: summary.FeedCount * policy.FeedMaxHpPerKill);
+                feedMaxHpExcluded: summary.FeedCount * policy.FeedMaxHpPerKill,
+                endWuppyHp: summary.WuppyHp,
+                initialWuppyHp: policy.InitialWuppyHp);
             victoryVCenti = (long)netPersistentHpDeltaCenti - netPotionCostCenti;
 
             if (summary.DeathSaveUseCount > 0)
@@ -5115,6 +5118,7 @@ internal sealed class HotRolloutEvaluator : IDisposable
                         HpLost = summary.HpLost,
                         HpRecovered = summary.HpRecovered,
                         PlayerHp = summary.PlayerHp,
+                        WuppyHp = summary.WuppyHp,
                         EnemyHp = summary.EnemyHpSum,
                         EnemyDistSig = eval.EnemyDistSig,
                         DeckStructSig = eval.DeckStructSig,

@@ -848,7 +848,9 @@ internal static class HotForcedEndTurnBoundEngine
                 ignoreLongTermRewards: policy.IgnoreLongTermRewards,
                 relicHpCredit: summary.RelicHpCredit,
                 relicHealingHpCredit: summary.RelicHealingHpCredit,
-                feedMaxHpExcluded: feedMaxHpExcluded);
+                feedMaxHpExcluded: feedMaxHpExcluded,
+                endWuppyHp: summary.WuppyHp,
+                initialWuppyHp: policy.InitialWuppyHp);
             long vCenti = (long)netHpDeltaCenti - key.CurrentNetPotionCostCenti;
             if (vCenti <= int.MinValue || vCenti >= long.MaxValue)
                 return HotTrackUpperBound.Unbounded;

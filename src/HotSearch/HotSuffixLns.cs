@@ -695,6 +695,7 @@ internal static class HotSuffixLns
             HpLost = summary.HpLost,
             HpRecovered = summary.HpRecovered,
             PlayerHp = summary.PlayerHp,
+            WuppyHp = summary.WuppyHp,
             EnemyHp = summary.EnemyHpSum,
             PlayerMaxHpDelta = (short)Math.Clamp(hotPolicy.InitialPlayerMaxHp - summary.PlayerMaxHp, short.MinValue, short.MaxValue),
             OutstandingStolen = (short)Math.Clamp(summary.OutstandingStolen, 0, short.MaxValue),

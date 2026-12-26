@@ -18,6 +18,13 @@ internal sealed record SearchPolicySnapshot(
     SearchDiagnosticsSink Diagnostics)
 {
     public bool PredictPotionReward { get; init; }
+    public bool EnableBranchAndBoundPass { get; init; }
+    public int BranchAndBoundMaxExpandedParents { get; init; } = 16_384;
+    public int BranchAndBoundPriorityMode { get; init; } = 1;
+    public int BranchAndBoundMaxOpenHeapCapacity { get; init; } = 32_768;
+    public int BranchAndBoundMaxWallClockMs { get; init; } = 2_000;
+    public int BranchAndBoundRolloutShortlist { get; init; } = 16;
+    public int BranchAndBoundRolloutHorizonTurns { get; init; } = 8;
     public bool Act3BossStrategy { get; init; }
 
     internal static bool IsAct3BossEncounter(int actIndex, string? encounterId)

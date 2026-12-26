@@ -301,6 +301,25 @@ internal static class SolverOverlay
             : _summaryText?.Text;
     internal static string? SearchHeadlineTextForTesting => _searchHeadlineLabel?.Text;
     internal static string? SearchStatsTextForTesting => _progressText?.Text;
+
+    internal static (bool Visible, string BadgeText, string ContextText, string DetailText) CaptureBridgeDisplay()
+    {
+        bool visible = _layer != null && GodotObject.IsInstanceValid(_layer) && _layer.Visible;
+        string badge = _summaryStateLabel != null && GodotObject.IsInstanceValid(_summaryStateLabel)
+            ? _summaryStateLabel.Text ?? string.Empty : string.Empty;
+        string context = _summaryContextLabel != null && GodotObject.IsInstanceValid(_summaryContextLabel)
+            ? _summaryContextLabel.Text ?? string.Empty : string.Empty;
+        string rawDetail = _presentation == SolverOverlayPresentation.Searching
+            ? _searchDetailText?.Text ?? string.Empty
+            : !string.IsNullOrWhiteSpace(_lastMessageText)
+                ? _lastMessageText
+                : _summaryText?.Text ?? _lastSnapshot?.SummaryText ?? string.Empty;
+        string detail = StripRichTextTagsForBridge(rawDetail);
+        return (visible, badge, context, detail);
+    }
+
+    private static string StripRichTextTagsForBridge(string text)
+        => System.Text.RegularExpressions.Regex.Replace(text, @"\[[^\]]*\]", string.Empty).Trim();
     internal static double SearchProgressRatioForTesting => _lastSearchProgressRatio;
     internal static double ShownSearchProgressRatioForTesting => _shownSearchProgressRatio;
     internal static double ShownWorldlinesPerSecondForTesting => _shownWorldlinesPerSecond;

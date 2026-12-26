@@ -329,7 +329,8 @@ internal sealed class WorldlineReplay
             summary.DeathSaveHpRestored, _policy.EconomicGrowthHp(summary.GrowthHpCredit, summary.AlchemizeCount),
             _policy.StrategicBossHpRelief,
             _policy.IgnoreLongTermRewards, summary.RelicHpCredit, summary.RelicHealingHpCredit,
-            summary.FeedCount * _policy.FeedMaxHpPerKill, summary.DeathSaveUseCount, summary.PotionInventoryCreditHp);
+            summary.FeedCount * _policy.FeedMaxHpPerKill, summary.DeathSaveUseCount, summary.PotionInventoryCreditHp,
+            summary.WuppyHp, _policy.InitialWuppyHp);
         int potionCost = HotPotionPolicy.ComputeNetPotionOpportunityCostCenti(
             _paidCost, _paidCount, in _policy);
         value = new(true, summary.DeathSaveUseCount, summary.OutstandingStolen, summary.ForfeitsGold,

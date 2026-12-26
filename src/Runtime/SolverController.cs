@@ -486,16 +486,7 @@ internal static partial class SolverController
                 $"实际为 {maxDegreeOfParallelism}。");
         }
         RoomType? encounterRoomType = ResolveEffectiveCombatRoomType(state);
-        int baseSolveSeconds = Math.Clamp(
-            encounterRoomType switch
-            {
-                RoomType.Boss => settings.LiveBossMaxCombatSolveSeconds ?? settings.MaxCombatSolveSeconds,
-                RoomType.Elite => settings.LiveEliteMaxCombatSolveSeconds ?? settings.MaxCombatSolveSeconds,
-                RoomType.Monster => settings.LiveNormalMaxCombatSolveSeconds ?? settings.MaxCombatSolveSeconds,
-                _ => settings.LiveNormalMaxCombatSolveSeconds ?? settings.MaxCombatSolveSeconds,
-            },
-            SolverSettings.MinimumMaxCombatSolveSeconds,
-            SolverSettings.MaximumMaxCombatSolveSeconds);
+        int baseSolveSeconds = ComputeEffectiveSolveSecondsForBridge(state, settings);
         double unwonExtendMaxSeconds = encounterRoomType switch
         {
             RoomType.Boss when settings.LiveBossUnwonExtendMaxSeconds > baseSolveSeconds
@@ -570,6 +561,15 @@ internal static partial class SolverController
         {
             Interaction = interaction,
             PredictPotionReward = settings.PredictPotionReward,
+            EnableBranchAndBoundPass = settings.EnableBranchAndBoundPass,
+            BranchAndBoundMaxExpandedParents = settings.BranchAndBoundMaxExpandedParents,
+            BranchAndBoundPriorityMode = settings.BranchAndBoundPriorityMode,
+            BranchAndBoundMaxOpenHeapCapacity = settings.BranchAndBoundMaxOpenHeapCapacity,
+            BranchAndBoundMaxWallClockMs = settings.BranchAndBoundMaxWallClockMs,
+            BranchAndBoundRolloutShortlist = settings.BranchAndBoundRolloutShortlist,
+            BranchAndBoundRolloutHorizonTurns = settings.BranchAndBoundRolloutHorizonTurns,
+            DeterministicNodeBudgetEnabled = settings.DeterministicNodeBudgetEnabled,
+            DeterministicBaseTotalNodes = settings.DeterministicBaseTotalNodes,
             TranspositionPruningDisabledMask =
                 UnattendedTestRunner.TranspositionPruningDisabledMaskOverride,
             TranspositionEntryLimit = UnattendedTestRunner.TranspositionEntryLimitOverride
@@ -4038,6 +4038,33 @@ internal static partial class SolverController
             return true;
         }
         return false;
+    }
+
+    internal static int ComputeEffectiveSolveSecondsForBridge(CombatState? state, SolverSettingsSnapshot settings)
+    {
+        RoomType? encounterRoomType = state != null ? ResolveEffectiveCombatRoomType(state) : null;
+        return Math.Clamp(
+            encounterRoomType switch
+            {
+                RoomType.Boss => settings.LiveBossMaxCombatSolveSeconds ?? settings.MaxCombatSolveSeconds,
+                RoomType.Elite => settings.LiveEliteMaxCombatSolveSeconds ?? settings.MaxCombatSolveSeconds,
+                RoomType.Monster => settings.LiveNormalMaxCombatSolveSeconds ?? settings.MaxCombatSolveSeconds,
+                _ => settings.LiveNormalMaxCombatSolveSeconds ?? settings.MaxCombatSolveSeconds,
+            },
+            SolverSettings.MinimumMaxCombatSolveSeconds,
+            SolverSettings.MaximumMaxCombatSolveSeconds);
+    }
+
+    internal static bool AutomaticSearchPausedForBridge => _combat.AutomaticSearchPaused;
+
+    internal static bool CanSolveForBridge(CombatState state, out string rejection)
+        => CanSolve(state, out rejection);
+
+    internal static void StopFullAutoForBridge()
+    {
+        _combat.FullAutoEnabled = false;
+        ResetFullAutoDriftReplanState();
+        SolverOverlay.RefreshControls();
     }
 
     private static bool IsSamePlayableTurn(CombatState state, int turn)

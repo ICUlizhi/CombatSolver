@@ -1326,6 +1326,15 @@ internal static class HotSearchCoordinator
                 result.PeakTranspositionCount = pass.PeakTranspositionCount;
                 result.DeterministicBoundaryTrace = budget.SnapshotBoundaryTrace();
             }
+            if (policy.EnableBranchAndBoundPass)
+            {
+                SolverResult? refinedSingle = TryRunBranchAndBoundRefinement(
+                    root, displayNames, battleDamage, policy, rootBundle, in hotPolicy, rootPotionCosts,
+                    in evalLookup, result, pass.HasBest, in passBestKey, cancellationToken,
+                    (long)requestClock.ElapsedMilliseconds, out _, out _);
+                if (refinedSingle != null)
+                    result = refinedSingle;
+            }
             return result;
         }
         finally
@@ -4691,6 +4700,35 @@ internal static class HotSearchCoordinator
             }
             PreserveIncumbent();
 
+            if (policy.EnableBranchAndBoundPass && !certified && materializedBest != null)
+            {
+                SolverResult? refinedBnb = TryRunBranchAndBoundRefinement(
+                    root, displayNames, battleDamage, policy, rootBundle, in hotPolicy, rootPotionCosts,
+                    in evalLookup, materializedBest, bestPass.HasBest, in bestKey, cancellationToken,
+                    (long)requestClock.ElapsedMilliseconds, out HotRouteKey bnbImprovedKey, out int bnbExpanded);
+                if (refinedBnb != null)
+                {
+                    materializedBest = refinedBnb;
+                    bestKey = bnbImprovedKey;
+                    bestPass = bestPass with
+                    {
+                        BestNodeId = -1,
+                        BestKey = bnbImprovedKey,
+                        HasBest = true,
+                        HasVictory = bnbImprovedKey.Won,
+                        HardPotionConstraintBypassedByPrePlayVictory = false,
+                        StopReason = SearchStopReason.ConfiguredPassesCompleted,
+                        WasLosslesslyExhausted = false,
+                    };
+                    if (practical)
+                    {
+                        practical = bestPass.HasVictory
+                            && MeetsPlayerTarget(in bestKey, in hotPolicy, rootPotionCosts, rootState, rootBundle.Rules);
+                    }
+                    totalExpanded += bnbExpanded;
+                }
+            }
+
             SolverResult finalResult = materializedBest!;
             bool reachedNativeTarget = ReachedPlayerTarget();
             // Poll IsTimeExpired (safety watchdog) once under det_node_v1 before stamping
@@ -4993,6 +5031,7 @@ internal static class HotSearchCoordinator
             HpLost = rootSummary.HpLost,
             HpRecovered = rootSummary.HpRecovered,
             PlayerHp = rootSummary.PlayerHp,
+            WuppyHp = rootSummary.WuppyHp,
             EnemyHp = rootSummary.EnemyHpSum,
             EnemyDistSig = rootEval.EnemyDistSig,
             DeckStructSig = rootEval.DeckStructSig,
@@ -7799,6 +7838,181 @@ internal static class HotSearchCoordinator
             }
         }
         return selected;
+    }
+
+    private static SolverResult? TryRunBranchAndBoundRefinement(
+        CombatRootSnapshot root,
+        SolverDisplayNames displayNames,
+        BattleDamageSnapshot battleDamage,
+        SearchPolicySnapshot policy,
+        HotRootBundle rootBundle,
+        in HotSearchPolicy hotPolicy,
+        short[] rootPotionCosts,
+        in HotEvalLookup evalLookup,
+        SolverResult? currentBest,
+        bool hasCurrentBest,
+        in HotRouteKey currentBestKey,
+        CancellationToken cancellationToken,
+        long alreadyElapsedMs,
+        out HotRouteKey improvedKey,
+        out int bnbExpandedParents)
+    {
+        improvedKey = default;
+        bnbExpandedParents = 0;
+
+        double configuredMs = policy.MaxCombatSolveSeconds > 0d
+            ? policy.MaxCombatSolveSeconds * 1000d
+            : SearchPolicySnapshot.DefaultMaxCombatSolveSeconds * 1000d;
+        long remainingMs = (long)configuredMs - alreadyElapsedMs;
+        if (!policy.DeterministicNodeBudgetEnabled && remainingMs < 100L)
+            return null;
+        if (hasCurrentBest && currentBest != null && HotRouteQuality.MeetsVictoryStopTarget(in currentBestKey, in hotPolicy))
+            return null;
+
+        long wallCapMs = policy.DeterministicNodeBudgetEnabled
+            ? long.MaxValue
+            : Math.Min((long)Math.Clamp(policy.BranchAndBoundMaxWallClockMs, 50, 60_000), remainingMs);
+        bool disabledPotions = hotPolicy.EffectivePotionPolicy == SolverPotionPolicy.Disabled;
+
+        HotIncumbentBound seedIncumbent = HotIncumbentBound.None;
+        if (currentBest != null && hasCurrentBest && currentBestKey.HasCentiPrecision)
+        {
+            HotEvaluator.TryUpdateCertifiedIncumbent(ref seedIncumbent, in currentBestKey, in hotPolicy);
+        }
+
+        int dop = Math.Clamp(policy.MaxDegreeOfParallelism, 1, 4);
+        HotBnbPassResult bnb = HotBranchAndBoundSearch.Run(
+            rootBundle,
+            in hotPolicy,
+            in evalLookup,
+            rootPotionCosts,
+            policy.Profile,
+            dop,
+            in seedIncumbent,
+            allowPaidOptionalPotions: !disabledPotions,
+            allowZeroCostOptionalPotions: !disabledPotions,
+            allowForcedPotions: hotPolicy.HasForcedDirectives,
+            maxPotionUses: -1,
+            maxOptionalPaidPotions: -1,
+            maxOptionalPotionStrategicCost: -1,
+            minPaidPotionTurn: 0,
+            maxExpandedParents: Math.Clamp(policy.BranchAndBoundMaxExpandedParents, 500, 200_000),
+            maxWallClockMilliseconds: wallCapMs,
+            maxOpenHeapCapacity: Math.Clamp(policy.BranchAndBoundMaxOpenHeapCapacity, 1024, 262_144),
+            microBatchSize: 8,
+            maxTurnsAhead: HotSearchConstants.SetupValueHorizonTurns,
+            cancellationToken: cancellationToken,
+            priorityMode: policy.BranchAndBoundPriorityMode,
+            rolloutShortlistLimit: policy.BranchAndBoundRolloutShortlist,
+            rolloutHorizonTurns: policy.BranchAndBoundRolloutHorizonTurns);
+
+        bnbExpandedParents = bnb.ExpandedParents;
+        policy.Diagnostics.Info(
+            $"[HotSearch] BNB_PASS expanded={bnb.ExpandedParents} committed={bnb.CommittedChildren} openPeak={bnb.PeakOpenCount} " +
+            $"popPrunes={bnb.PopBoundPrunes} incPrunes={bnb.IncumbentPrunes} ttPrunes={bnb.TranspositionPrunes} incUpd={bnb.IncumbentUpdates} " +
+            $"hasWin={bnb.HasVictory} conv={bnb.OpenBoundConverged} drained={bnb.OpenListDrained} target={bnb.ReachedTargetStop} " +
+            $"prio={policy.BranchAndBoundPriorityMode} rollWins={bnb.RolloutVictoriesFound} comp={bnb.Compactions} peakMB={(bnb.PeakPackedBytes >> 20)} ms={bnb.Elapsed.TotalMilliseconds:F1}");
+        if (!bnb.HasBest || bnb.BestTrace.IsEmpty)
+            return null;
+
+        if (!HotSuffixLns.TryVerifyJoinedRouteFromRoot(
+                rootBundle,
+                in hotPolicy,
+                in evalLookup,
+                rootPotionCosts,
+                in bnb.BestTrace,
+                HotEvalMode.Balanced,
+                in bnb.BestKey,
+                out HotRouteKey verifiedKey))
+        {
+            policy.Diagnostics.Info(
+                $"[HotSearch] BNB_TRACE_REJECTED expanded={bnb.ExpandedParents} reason=verify_or_economy_mismatch");
+            return null;
+        }
+
+        if (!HotPotionPolicy.SatisfiesHardConstraints(in verifiedKey, in hotPolicy))
+            return null;
+        if (!verifiedKey.Won || !verifiedKey.Survives)
+            return null;
+
+        if (hasCurrentBest)
+        {
+            if (verifiedKey.Won || currentBestKey.Won)
+            {
+                if (!HotRouteQuality.IsBetterAcrossMembers(in verifiedKey, in currentBestKey, in hotPolicy))
+                    return null;
+            }
+            else
+            {
+                if (!verifiedKey.Survives || verifiedKey.RouteTurn < currentBestKey.RouteTurn)
+                    return null;
+                if (!HotRouteQuality.IsBetterAcrossMembers(in verifiedKey, in currentBestKey, in hotPolicy))
+                    return null;
+            }
+        }
+
+        int searchedTurns = Math.Max(1, (int)verifiedKey.RouteTurn - hotPolicy.StartTurnNumber + 1);
+        int potionHpSaved = hasCurrentBest && verifiedKey.OptionalPaidPotionCount > 0
+            ? HotPotionPolicy.HpSavedWholeHp(in currentBestKey, in verifiedKey)
+            : 0;
+
+        HotMaterializeMetrics metrics = new(
+            ExpandedNodes: bnb.ExpandedParents,
+            TotalExpandedNodes: bnb.ExpandedParents,
+            TransitionCount: 0,
+            TotalTransitionCount: 0,
+            ChoiceBranchesEvaluated: 0,
+            TotalChoiceBranchesEvaluated: 0,
+            DuplicateCardBranchesPruned: 0,
+            TranspositionBranchesPruned: (int)Math.Min(int.MaxValue, bnb.TranspositionPrunes),
+            PrimaryIncumbentBranchesPruned: bnb.IncumbentPrunes + bnb.PopBoundPrunes,
+            PrimaryIncumbentUpdates: bnb.IncumbentUpdates,
+            StandPatProbes: 0,
+            EndTurnPrefixCaptures: 0,
+            EndTurnPrefixReuses: 0,
+            ParallelExpansionWaves: 0,
+            ParallelExpansionWorkItems: bnb.ExpandedParents,
+            MaxParallelExpansionConcurrency: dop,
+            TranspositionCount: 0,
+            TranspositionLimitBypasses: 0,
+            StandPatCacheCount: 0,
+            SearchedTurns: searchedTurns,
+            BoundaryReason: verifiedKey.Won ? SearchBoundaryReason.None : SearchBoundaryReason.TimeLimit,
+            OnlyDeathRoutesFound: false,
+            WorkerAllocatedBytes: 0,
+            TotalWorkerAllocatedBytes: 0,
+            Gen0Collections: 0,
+            Gen1Collections: 0,
+            Gen2Collections: 0,
+            GcPauseDuration: TimeSpan.Zero,
+            Elapsed: bnb.Elapsed,
+            TotalSearchElapsed: bnb.Elapsed,
+            PotionHpSaved: potionHpSaved,
+            PotionHpRequired: verifiedKey.OptionalPotionStrategicCost,
+            PotionBranchesRejected: 0,
+            WasLosslesslyExhausted: false,
+            StopReason: SearchStopReason.ConfiguredPassesCompleted);
+
+        SolverResult materialized = HotPlanMaterializer.MaterializeFromSteps(
+            root,
+            displayNames,
+            battleDamage,
+            policy,
+            rootBundle,
+            in hotPolicy,
+            rootPotionCosts,
+            bnb.BestTrace.Actions,
+            bnb.BestTrace.Choices,
+            in verifiedKey,
+            in metrics);
+        materialized.OptionalPaidPotionCount = verifiedKey.OptionalPaidPotionCount;
+
+        improvedKey = verifiedKey;
+        policy.Diagnostics.Info(
+            $"[HotSearch] BNB_REFINEMENT_APPLIED expanded={bnb.ExpandedParents} popPrunes={bnb.PopBoundPrunes} " +
+            $"incPrunes={bnb.IncumbentPrunes} ms={bnb.Elapsed.TotalMilliseconds:F1} hpLost={verifiedKey.ProjectedBattleHpLost} " +
+            $"paidPotions={verifiedKey.OptionalPaidPotionCount} wuppyHpEnd={materialized.Snapshot.WuppyHp}");
+        return materialized;
     }
 
     private static bool IsBetterPassOutcome(

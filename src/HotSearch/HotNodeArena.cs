@@ -62,6 +62,7 @@ internal struct HotSearchNode
     public int HpLost;                  // 4 B (cumulative unblocked HP lost from root)
     public int HpRecovered;             // 4 B (cumulative HP recovered from root)
     public int PlayerHp;                // 4 B
+    public int WuppyHp;                 // 4 B (persistent relic Wuppy HP; 0 when HasWuppy is unset)
     public int EnemyHp;                 // 4 B
     public int SetupScore;              // 4 B (legacy heuristic setup score)
     public int BoardInvestment;         // 4 B (Niche 4: unclamped domain-agnostic persistent board investment)

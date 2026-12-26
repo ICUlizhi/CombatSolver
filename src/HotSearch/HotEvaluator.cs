@@ -74,6 +74,7 @@ internal readonly struct HotRolloutCardMeta
 internal readonly struct HotFastSummary
 {
     public readonly int PlayerHp;
+    public readonly int WuppyHp;
     public readonly int PlayerMaxHp;
     public readonly int PlayerBlock;
     public readonly int Energy;
@@ -141,9 +142,11 @@ internal readonly struct HotFastSummary
         int potionInventoryCreditHp = 0,
         int activeRegenStacks = 0,
         ushort combatGeneratedPotionMask = 0,
-        HotSubtreeHazardFlags subtreeHazardFlags = HotSubtreeHazardFlags.None)
+        HotSubtreeHazardFlags subtreeHazardFlags = HotSubtreeHazardFlags.None,
+        int wuppyHp = 0)
     {
         PlayerHp = playerHp;
+        WuppyHp = wuppyHp;
         PlayerMaxHp = playerMaxHp;
         PlayerBlock = playerBlock;
         Energy = energy;
@@ -1266,7 +1269,8 @@ internal static class HotEvaluator
             potionInventoryCreditHp: HotPotionPolicy.InventoryCreditHp(in s, emptyPotionSlots, in policy),
             activeRegenStacks: activeRegenStacks,
             combatGeneratedPotionMask: s.CombatGeneratedPotionMask,
-            subtreeHazardFlags: subtreeHazards);
+            subtreeHazardFlags: subtreeHazards,
+            wuppyHp: (s.CombatFlags & HotCombatFlags.HasWuppy) != 0 ? Math.Max(0, s.Wuppy.CurrentHp) : 0);
     }
 
     /// <summary>
@@ -1694,7 +1698,9 @@ internal static class HotEvaluator
                 ignoreLongTermRewards: policy.IgnoreLongTermRewards,
                 relicHpCredit: summary.RelicHpCredit,
                 relicHealingHpCredit: summary.RelicHealingHpCredit,
-                feedMaxHpExcluded: summary.FeedCount * policy.FeedMaxHpPerKill);
+                feedMaxHpExcluded: summary.FeedCount * policy.FeedMaxHpPerKill,
+                endWuppyHp: summary.WuppyHp,
+                initialWuppyHp: policy.InitialWuppyHp);
 
             long vCenti = (long)netHpDeltaCenti - netPotionCostCenti;
 
@@ -2526,7 +2532,9 @@ internal static class HotEvaluator
             ignoreLongTermRewards: policy.IgnoreLongTermRewards,
             relicHpCredit: summary.RelicHpCredit,
             relicHealingHpCredit: summary.RelicHealingHpCredit,
-            feedMaxHpExcluded: summary.FeedCount * policy.FeedMaxHpPerKill);
+            feedMaxHpExcluded: summary.FeedCount * policy.FeedMaxHpPerKill,
+            endWuppyHp: summary.WuppyHp,
+            initialWuppyHp: policy.InitialWuppyHp);
 
         long runningScore = (long)ongoingNetHpDeltaCenti * ongoingHpWeight
             - (netPotionCostCenti + (long)HotPotionPolicy.ForcedShadowCostCenti(in s, in policy)) * hpWeightPerCenti

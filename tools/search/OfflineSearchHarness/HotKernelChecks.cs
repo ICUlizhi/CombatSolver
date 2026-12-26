@@ -2841,6 +2841,33 @@ internal static class HotKernelChecks
                 combatGeneratedPotionMask: combatGeneratedPotionMask);
         }
 
+        // Wuppy persistent HP objective checks
+        {
+            HotSearchPolicy noWuppyPol = new(initialPlayerHp: 80, initialPlayerMaxHp: 80, effectivePotionPolicy: SolverPotionPolicy.Smart);
+            HotSearchPolicy wuppyFullPol = new(initialPlayerHp: 80, initialPlayerMaxHp: 80, effectivePotionPolicy: SolverPotionPolicy.Smart, initialWuppyHp: 60, initialWuppyMaxHp: 60);
+            HotSearchPolicy wuppyWoundedPol = new(initialPlayerHp: 80, initialPlayerMaxHp: 80, effectivePotionPolicy: SolverPotionPolicy.Smart, initialWuppyHp: 20, initialWuppyMaxHp: 60);
+
+            int baseDelta = HotRouteQuality.ComputeNetPersistentHpDeltaCenti(75, 0, 80, 80, 80, 0, 0, BossHpRelief.None, false);
+            int noWuppyDelta = HotRouteQuality.ComputeNetPersistentHpDeltaCenti(75, 0, 80, 80, 80, 0, 0, BossHpRelief.None, false, endWuppyHp: 0, initialWuppyHp: 0);
+            Check(baseDelta == noWuppyDelta, "Wuppy objective changed non-Wuppy delta.");
+            Check(HotRouteQuality.MaxWuppyDeltaCenti(in noWuppyPol) == 0, "Non-Wuppy max Wuppy delta must be 0.");
+
+            int preserveFull = HotRouteQuality.ComputeNetPersistentHpDeltaCenti(80, 0, 80, 80, 80, 0, 0, BossHpRelief.None, false, endWuppyHp: 60, initialWuppyHp: 60);
+            Check(preserveFull == 0, "Preserving full Wuppy HP must have zero delta.");
+            int lose10Wuppy = HotRouteQuality.ComputeNetPersistentHpDeltaCenti(80, 0, 80, 80, 80, 0, 0, BossHpRelief.None, false, endWuppyHp: 50, initialWuppyHp: 60);
+            Check(lose10Wuppy == -700, $"Expected -700 centi for -10 Wuppy HP, got {lose10Wuppy}.");
+
+            int wuppyDies = HotRouteQuality.ComputeNetPersistentHpDeltaCenti(80, 0, 80, 80, 80, 0, 0, BossHpRelief.None, false, endWuppyHp: 0, initialWuppyHp: 40);
+            Check(wuppyDies == -(40 * 70) - 1200, $"Expected -4000 centi for Wuppy dying from 40 HP, got {wuppyDies}.");
+
+            HotRouteKey kSaveWuppy = MakeCleanWinKey(netHpDeltaCenti: 0, netPotionCostCenti: 0, optionalPaidCount: 0, projectedBattleHpLost: 0, projectedBattlePotions: 0, endTurn: 1, potionMask: 0) with { NetPersistentHpDeltaCenti = preserveFull };
+            HotRouteKey kKillWuppy = MakeCleanWinKey(netHpDeltaCenti: 0, netPotionCostCenti: 0, optionalPaidCount: 0, projectedBattleHpLost: 0, projectedBattlePotions: 0, endTurn: 1, potionMask: 0) with { NetPersistentHpDeltaCenti = wuppyDies };
+            Check(HotRouteQuality.IsBetter(in kSaveWuppy, in kKillWuppy, in wuppyFullPol, true), "Route preserving Wuppy HP should beat route killing Wuppy at equal player HP.");
+
+            HotTrackUpperBound wCeil = HotEconomicUpperBounds.ComputeStaticZeroPaidCeiling(in wuppyWoundedPol);
+            Check(wCeil.IsBounded && wCeil.MaxValueCenti > 0, "Wounded Wuppy ceiling should remain bounded and cover potential Wuppy HP gain.");
+        }
+
         RunSuites1To6();
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -3986,6 +4013,219 @@ internal static class HotKernelChecks
                     EnableTurnBoundaryRollouts = false,
                     IgnoreLongTermRewards = ignoreLongTermRewards,
                 };
+
+        // Best-first Branch-and-Bound search engine checks
+        {
+            HotCardEffectOp[] bnbOps =
+            [
+                new HotCardEffectOp(HotCardOpKind.Attack, HotCardOpFlags.UseCardDamage),
+                new HotCardEffectOp(HotCardOpKind.GainBlock, HotCardOpFlags.UseCardBlock),
+            ];
+            HotCardDef bnbAtk8 = MakeTestCard(1, "BNB_ATK8", CardType.Attack, TargetType.AnyEnemy, cost: 1, damage: 8, opStart: 0, opCount: 1);
+            HotCardDef bnbBlk6 = MakeTestCard(2, "BNB_BLK6", CardType.Skill, TargetType.Self, cost: 1, block: 6, opStart: 1, opCount: 1);
+            HotCardDef bnbHeavy = MakeTestCard(3, "BNB_ATK16", CardType.Attack, TargetType.AnyEnemy, cost: 2, damage: 16, opStart: 0, opCount: 1);
+            HotPotionDef bnbFire = MakeTestPotion(1, HotCustomPotionId.FirePotion, "FIRE_POTION", PotionRarity.Common, TargetType.AnyEnemy, primaryValue: 20);
+            HotRules bnbRules = BuildRichSyntheticRules(
+                [null!, bnbAtk8, bnbBlk6, bnbHeavy],
+                bnbOps,
+                [null!],
+                [null!, bnbFire],
+                enemyDamage: 7,
+                baseMaxEnergy: 3,
+                baseHandDraw: 3);
+
+            CombatHotState bnbState = MakeBaseState(55, 80, enemyHp: 48, energy: 3, potionSlots: 1);
+            bnbState.Potions[0] = 1;
+            HotPiles.AddCard(ref bnbState, new HotCard { CardDefId = 1, CardUid = 1, BaseEnergyCost = 1, BaseStarCost = -1 }, HotPileKind.Hand, 0);
+            HotPiles.AddCard(ref bnbState, new HotCard { CardDefId = 2, CardUid = 2, BaseEnergyCost = 1, BaseStarCost = -1 }, HotPileKind.Hand, 1);
+            HotPiles.AddCard(ref bnbState, new HotCard { CardDefId = 3, CardUid = 3, BaseEnergyCost = 2, BaseStarCost = -1 }, HotPileKind.Hand, 2);
+            HotPiles.AddCard(ref bnbState, new HotCard { CardDefId = 1, CardUid = 4, BaseEnergyCost = 1, BaseStarCost = -1 }, HotPileKind.Hand, 3);
+            HotPiles.AddCard(ref bnbState, new HotCard { CardDefId = 1, CardUid = 5, BaseEnergyCost = 1, BaseStarCost = -1 }, HotPileKind.Draw, 0);
+            HotPiles.AddCard(ref bnbState, new HotCard { CardDefId = 2, CardUid = 6, BaseEnergyCost = 1, BaseStarCost = -1 }, HotPileKind.Draw, 1);
+            HotPiles.AddCard(ref bnbState, new HotCard { CardDefId = 3, CardUid = 7, BaseEnergyCost = 2, BaseStarCost = -1 }, HotPileKind.Draw, 2);
+
+            HotRootBundle bnbBundle = new HotRootBundle(bnbRules, bnbState, null);
+            CombatRootSnapshot bnbRoot = CombatRootSnapshot.CreateSyntheticForTest(bnbBundle);
+            BattleDamageSnapshot bnbDmg = new(0, 0, 0, []);
+            SearchPolicySnapshot bnbPolicy = MakeCoordinatorTestPolicy(SolverPotionPolicy.Smart, dop: 1);
+            short[] bnbRootCosts = HotPotionPolicy.BuildRootSlotCosts(bnbRoot, in bnbState, bnbRules);
+            HotSearchPolicy bnbHotPolicy = new(
+                bnbRoot, bnbDmg, bnbPolicy, bnbRules, in bnbState,
+                HotPotionPolicy.BuildRootSlotCosts(bnbRoot, in bnbState, bnbRules));
+            HotEvalLookup bnbLookup = new(bnbRules);
+
+            HotBnbPassResult RunBnb(int dop, in HotIncumbentBound seed, int priorityMode = 1, int maxOpenHeapCapacity = 16_384, int maxExpandedParents = 3_000, long compactTrigger = long.MaxValue, int rollShort = 16)
+                => HotBranchAndBoundSearch.Run(
+                    bnbBundle, in bnbHotPolicy, in bnbLookup, bnbRootCosts, bnbPolicy.Profile,
+                    dop, in seed,
+                    allowPaidOptionalPotions: true,
+                    allowZeroCostOptionalPotions: true,
+                    allowForcedPotions: false,
+                    maxPotionUses: -1,
+                    maxOptionalPaidPotions: -1,
+                    maxOptionalPotionStrategicCost: -1,
+                    minPaidPotionTurn: 0,
+                    maxExpandedParents: maxExpandedParents,
+                    maxWallClockMilliseconds: 60_000,
+                    maxOpenHeapCapacity: maxOpenHeapCapacity,
+                    microBatchSize: 4,
+                    maxTurnsAhead: 16,
+                    cancellationToken: CancellationToken.None,
+                    priorityMode: priorityMode,
+                    packedCompactionTriggerBytes: compactTrigger,
+                    rolloutShortlistLimit: rollShort,
+                    rolloutHorizonTurns: 4);
+
+            HotIncumbentBound noInc = HotIncumbentBound.None;
+            HotBnbPassResult b1 = RunBnb(1, in noInc);
+            HotBnbPassResult b4 = RunBnb(4, in noInc);
+            HotBnbPassResult b1Repeat = RunBnb(1, in noInc);
+
+            Check(b1.HasBest, "B&B engine should find at least a best route on synthetic 3-card fight.");
+            Check(b1.ExpandedParents == b4.ExpandedParents && b1.ExpandedParents == b1Repeat.ExpandedParents
+                && b1.HasVictory == b4.HasVictory && b1.HasBest == b4.HasBest,
+                $"B&B DOP/node-budget determinism failed: exp1={b1.ExpandedParents}, exp4={b4.ExpandedParents}, exp1r={b1Repeat.ExpandedParents}");
+
+            bool SameTrace(in HotStepTrace x, in HotStepTrace y)
+            {
+                if (x.Length != y.Length)
+                    return false;
+                for (int i = 0; i < x.Length; i++)
+                {
+                    if (!x.Actions[i].Equals(y.Actions[i]))
+                        return false;
+                    HotChoiceSelection[] cx = x.Choices[i];
+                    HotChoiceSelection[] cy = y.Choices[i];
+                    if (cx.Length != cy.Length)
+                        return false;
+                    for (int c = 0; c < cx.Length; c++)
+                    {
+                        if (cx[c].Kind != cy[c].Kind || cx[c].CardUidOrIndex != cy[c].CardUidOrIndex || cx[c].CardDefId != cy[c].CardDefId)
+                            return false;
+                    }
+                }
+                return true;
+            }
+
+            Check(SameTrace(in b1.BestTrace, in b4.BestTrace) && SameTrace(in b1.BestTrace, in b1Repeat.BestTrace)
+                && b1.BestKey.NetPersistentHpDeltaCenti == b4.BestKey.NetPersistentHpDeltaCenti
+                && b1.BestKey.ProjectedBattleHpLost == b4.BestKey.ProjectedBattleHpLost
+                && b1.BestKey.CombatEndedTurn == b4.BestKey.CombatEndedTurn
+                && b1.BestKey.PotionMask == b4.BestKey.PotionMask,
+                "B&B DOP=1 vs DOP=4 trace or route key mismatch.");
+
+            Check(HotSuffixLns.TryVerifyJoinedRouteFromRoot(
+                    bnbBundle, in bnbHotPolicy, in bnbLookup, bnbRootCosts,
+                    in b1.BestTrace, HotEvalMode.Balanced, in b1.BestKey, out HotRouteKey b1Verified)
+                && b1Verified.Won == b1.BestKey.Won,
+                "B&B returned trace must pass full T0 replay verification.");
+
+            HotBnbPassResult ubTurn1 = RunBnb(1, in noInc, priorityMode: 2);
+            HotBnbPassResult ubTurn4 = RunBnb(4, in noInc, priorityMode: 2);
+            Check(ubTurn1.ExpandedParents == ubTurn4.ExpandedParents && ubTurn1.HasVictory == ubTurn4.HasVictory
+                && SameTrace(in ubTurn1.BestTrace, in ubTurn4.BestTrace),
+                "B&B priorityMode=2 DOP=1 vs DOP=4 determinism failed.");
+
+            HotBnbPassResult rollOff1 = RunBnb(1, in noInc, rollShort: 0);
+            HotBnbPassResult rollOff4 = RunBnb(4, in noInc, rollShort: 0);
+            Check(rollOff1.ExpandedParents == rollOff4.ExpandedParents && rollOff1.HasVictory == rollOff4.HasVictory
+                && SameTrace(in rollOff1.BestTrace, in rollOff4.BestTrace),
+                "B&B rollShort=0 DOP=1 vs DOP=4 determinism failed.");
+
+            HotBnbPassResult rollCmp1 = RunBnb(1, in noInc, compactTrigger: 1, rollShort: 12);
+            HotBnbPassResult rollCmp4 = RunBnb(4, in noInc, compactTrigger: 1, rollShort: 12);
+            Check(rollCmp1.ExpandedParents == rollCmp4.ExpandedParents && rollCmp1.HasVictory == rollCmp4.HasVictory
+                && SameTrace(in rollCmp1.BestTrace, in rollCmp4.BestTrace),
+                "B&B rollouts+compaction DOP=1 vs DOP=4 determinism failed.");
+            Check(!rollCmp1.HasBest || HotSuffixLns.TryVerifyJoinedRouteFromRoot(
+                    bnbBundle, in bnbHotPolicy, in bnbLookup, bnbRootCosts,
+                    in rollCmp1.BestTrace, HotEvalMode.Balanced, in rollCmp1.BestKey, out _),
+                "B&B rollout+compaction trace failed T0 verification.");
+
+            HotBnbPassResult score1 = RunBnb(1, in noInc, priorityMode: 0);
+            HotBnbPassResult score4 = RunBnb(4, in noInc, priorityMode: 0);
+            Check(score1.ExpandedParents == score4.ExpandedParents && score1.HasVictory == score4.HasVictory
+                && SameTrace(in score1.BestTrace, in score4.BestTrace),
+                "B&B priorityMode=0 DOP=1 vs DOP=4 determinism failed.");
+            if (score1.HasBest)
+            {
+                Check(HotSuffixLns.TryVerifyJoinedRouteFromRoot(
+                        bnbBundle, in bnbHotPolicy, in bnbLookup, bnbRootCosts,
+                        in score1.BestTrace, HotEvalMode.Balanced, in score1.BestKey, out _),
+                    "B&B priorityMode=0 trace failed T0 verification.");
+            }
+
+            HotBnbPassResult trim1 = RunBnb(1, in noInc, priorityMode: 1, maxOpenHeapCapacity: 256, maxExpandedParents: 2_000);
+            HotBnbPassResult trim4 = RunBnb(4, in noInc, priorityMode: 1, maxOpenHeapCapacity: 256, maxExpandedParents: 2_000);
+            Check(trim1.ExpandedParents == trim4.ExpandedParents && trim1.HasVictory == trim4.HasVictory
+                && SameTrace(in trim1.BestTrace, in trim4.BestTrace),
+                "B&B heap-trim DOP=1 vs DOP=4 determinism failed.");
+            Check(trim1.HasBest && HotSuffixLns.TryVerifyJoinedRouteFromRoot(
+                    bnbBundle, in bnbHotPolicy, in bnbLookup, bnbRootCosts,
+                    in trim1.BestTrace, HotEvalMode.Balanced, in trim1.BestKey, out _),
+                "B&B trimmed-heap route failed T0 verification.");
+
+            HotBnbPassResult cmp1 = RunBnb(1, in noInc, priorityMode: 0, maxExpandedParents: 2_000, compactTrigger: 1, rollShort: 0);
+            HotBnbPassResult cmp4 = RunBnb(4, in noInc, priorityMode: 0, maxExpandedParents: 2_000, compactTrigger: 1, rollShort: 0);
+            Check(cmp1.Compactions > 10, "B&B stress compaction should run many times with trigger=1.");
+            Check(cmp1.ExpandedParents == cmp4.ExpandedParents && cmp1.HasVictory == cmp4.HasVictory
+                && SameTrace(in cmp1.BestTrace, in cmp4.BestTrace),
+                "B&B aggressive compaction DOP=1 vs DOP=4 determinism failed.");
+            Check(cmp1.HasBest && HotSuffixLns.TryVerifyJoinedRouteFromRoot(
+                    bnbBundle, in bnbHotPolicy, in bnbLookup, bnbRootCosts,
+                    in cmp1.BestTrace, HotEvalMode.Balanced, in cmp1.BestKey, out _),
+                "B&B aggressive compaction trace failed T0 verification.");
+
+            HotBnbPassResult hystRun = RunBnb(1, in noInc, priorityMode: 0, maxExpandedParents: 6_000, rollShort: 0, compactTrigger: HotBranchAndBoundSearch.DefaultPackedCompactionTriggerBytes);
+            Check(hystRun.Compactions <= 3, $"B&B hysteresis compaction should not thrash on default threshold (compactions={hystRun.Compactions}).");
+            Check(!hystRun.HasBest || HotSuffixLns.TryVerifyJoinedRouteFromRoot(
+                    bnbBundle, in bnbHotPolicy, in bnbLookup, bnbRootCosts,
+                    in hystRun.BestTrace, HotEvalMode.Balanced, in hystRun.BestKey, out _),
+                "B&B hysteresis run trace failed T0 verification.");
+
+            HotBnbPassResult convergeRun = RunBnb(1, in noInc, priorityMode: 1, maxExpandedParents: 40_000);
+            if (convergeRun.OpenBoundConverged)
+            {
+                Check(convergeRun.HasVictory && convergeRun.HasBest,
+                    "B&B OpenBoundConverged requires a best victory.");
+            }
+
+            HotIncumbentBound seededInc = HotIncumbentBound.None;
+            if (b1Verified.Won)
+                HotEvaluator.TryUpdateCertifiedIncumbent(ref seededInc, in b1Verified, in bnbHotPolicy);
+            HotBnbPassResult seededRun = RunBnb(2, in seededInc);
+            if (seededRun.HasBest)
+            {
+                Check(HotSuffixLns.TryVerifyJoinedRouteFromRoot(
+                        bnbBundle, in bnbHotPolicy, in bnbLookup, bnbRootCosts,
+                        in seededRun.BestTrace, HotEvalMode.Balanced, in seededRun.BestKey, out _),
+                    "B&B seeded-incumbent pruned route failed T0 verification.");
+            }
+
+            SearchPolicySnapshot solveOff = MakeCoordinatorTestPolicy(SolverPotionPolicy.Smart, dop: 2) with
+            {
+                BudgetOverrideMilliseconds = 250,
+                EnableAnytimePortfolio = false,
+                EnableBranchAndBoundPass = false,
+            };
+            SearchPolicySnapshot solveOn = solveOff with { EnableBranchAndBoundPass = true, BranchAndBoundMaxExpandedParents = 4_000 };
+            SearchPolicySnapshot solveScore = solveOn with { BranchAndBoundPriorityMode = 0 };
+            SolverResult offRes = HotSearchCoordinator.Solve(bnbRoot, SolverDisplayNames.CreateEmptyForTest(), bnbDmg, solveOff, CancellationToken.None);
+            SolverResult onRes = HotSearchCoordinator.Solve(bnbRoot, SolverDisplayNames.CreateEmptyForTest(), bnbDmg, solveOn, CancellationToken.None);
+            SolverResult scoreRes = HotSearchCoordinator.Solve(bnbRoot, SolverDisplayNames.CreateEmptyForTest(), bnbDmg, solveScore, CancellationToken.None);
+            HotRouteKey offKey = HotRouteQuality.FromSolverResult(offRes, in bnbHotPolicy);
+            HotRouteKey onKey = HotRouteQuality.FromSolverResult(onRes, in bnbHotPolicy);
+            HotRouteKey scoreKey = HotRouteQuality.FromSolverResult(scoreRes, in bnbHotPolicy);
+            Check(!HotRouteQuality.IsBetter(in offKey, in onKey, in bnbHotPolicy),
+                "Coordinator Solve with EnableBranchAndBoundPass must never produce a worse route than baseline.");
+            Check(!HotRouteQuality.IsBetter(in offKey, in scoreKey, in bnbHotPolicy),
+                "Coordinator Solve with B&B priorityMode=0 must never produce a worse route than baseline.");
+            Console.WriteLine($"  [B&B] expanded={b1.ExpandedParents} committed={b1.CommittedChildren} openPeak={b1.PeakOpenCount} " +
+                $"incPrunes={b1.IncumbentPrunes} popBoundPrunes={b1.PopBoundPrunes} ttPrunes={b1.TranspositionPrunes} " +
+                $"won={b1.HasVictory} hpLost={b1.BestKey.ProjectedBattleHpLost} steps={b1.BestTrace.Length} " +
+                $"solveOffLoss={offKey.ProjectedBattleHpLost} solveOnLoss={onKey.ProjectedBattleHpLost} solveOnKeyBetterOrEq={!HotRouteQuality.IsBetter(in offKey, in onKey, in bnbHotPolicy)} " +
+                $"conv={convergeRun.OpenBoundConverged} convExp={convergeRun.ExpandedParents} trimExp={trim1.ExpandedParents} scorePrioExp={score1.ExpandedParents} stressComp={cmp1.Compactions} rollWins={b1.RolloutVictoriesFound}");
+        }
 
             RunSuite7CorePartA();
             RunSuite7CorePartB(

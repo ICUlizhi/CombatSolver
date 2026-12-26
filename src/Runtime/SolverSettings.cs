@@ -98,6 +98,15 @@ internal sealed record SolverSettingsData
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, int>? PotionHpThresholdOverrides { get; init; }
     public bool PredictPotionReward { get; init; }
+    public bool EnableBranchAndBoundPass { get; init; }
+    public int BranchAndBoundMaxExpandedParents { get; init; } = 16_384;
+    public int BranchAndBoundPriorityMode { get; init; } = 1;
+    public int BranchAndBoundMaxOpenHeapCapacity { get; init; } = 32_768;
+    public int BranchAndBoundMaxWallClockMs { get; init; } = 2_000;
+    public int BranchAndBoundRolloutShortlist { get; init; } = 16;
+    public int BranchAndBoundRolloutHorizonTurns { get; init; } = 8;
+    public bool DeterministicNodeBudgetEnabled { get; init; }
+    public long DeterministicBaseTotalNodes { get; init; }
     public bool RelicStrategyEnabled { get; init; } = true;
     public RelicCounterRule[] RelicCounterRules { get; init; } = [];
     public GrowthValues GrowthBudgets { get; init; }
@@ -190,6 +199,15 @@ internal sealed record SolverSettingsSnapshot(
     public int? BrightestFlameMaxHpLossLimit { get; init; }
     public bool IgnoreLongTermRewards { get; init; }
     public bool PredictPotionReward { get; init; }
+    public bool EnableBranchAndBoundPass { get; init; }
+    public int BranchAndBoundMaxExpandedParents { get; init; } = 16_384;
+    public int BranchAndBoundPriorityMode { get; init; } = 1;
+    public int BranchAndBoundMaxOpenHeapCapacity { get; init; } = 32_768;
+    public int BranchAndBoundMaxWallClockMs { get; init; } = 2_000;
+    public int BranchAndBoundRolloutShortlist { get; init; } = 16;
+    public int BranchAndBoundRolloutHorizonTurns { get; init; } = 8;
+    public bool DeterministicNodeBudgetEnabled { get; init; }
+    public long DeterministicBaseTotalNodes { get; init; }
     public PotionHpThresholds PotionThresholds { get; init; } = PotionHpThresholds.Default;
     public int MaxCombatSolveSeconds { get; init; } = SolverSettings.DefaultMaxCombatSolveSeconds;
     public int? LiveNormalMaxCombatSolveSeconds { get; init; }
@@ -367,6 +385,15 @@ internal static class SolverSettings
             BrightestFlameMaxHpLossLimit = data.BrightestFlameMaxHpLossLimit,
             IgnoreLongTermRewards = data.IgnoreLongTermRewards,
             PredictPotionReward = data.PredictPotionReward,
+            EnableBranchAndBoundPass = data.EnableBranchAndBoundPass,
+            BranchAndBoundMaxExpandedParents = Math.Clamp(data.BranchAndBoundMaxExpandedParents, 500, 200_000),
+            BranchAndBoundPriorityMode = data.BranchAndBoundPriorityMode is >= 0 and <= 2 ? data.BranchAndBoundPriorityMode : 1,
+            BranchAndBoundMaxOpenHeapCapacity = Math.Clamp(data.BranchAndBoundMaxOpenHeapCapacity, 1024, 262_144),
+            BranchAndBoundMaxWallClockMs = Math.Clamp(data.BranchAndBoundMaxWallClockMs, 50, 60_000),
+            BranchAndBoundRolloutShortlist = Math.Clamp(data.BranchAndBoundRolloutShortlist, 0, 256),
+            BranchAndBoundRolloutHorizonTurns = Math.Clamp(data.BranchAndBoundRolloutHorizonTurns, 1, 15),
+            DeterministicNodeBudgetEnabled = data.DeterministicNodeBudgetEnabled,
+            DeterministicBaseTotalNodes = Math.Max(0L, data.DeterministicBaseTotalNodes),
             PotionThresholds = ResolvePotionThresholds(data),
             MaxCombatSolveSeconds = data.MaxCombatSolveSeconds,
             LiveNormalMaxCombatSolveSeconds = data.LiveNormalMaxCombatSolveSeconds,

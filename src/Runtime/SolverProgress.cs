@@ -188,6 +188,7 @@ internal sealed record SolverInterimResult(
     public int OptionalPaidPotionCount { get; init; }
     public int PlayerHp { get; init; }
     public int EndPlayerMaxHp { get; init; }
+    public int? EndWuppyHp { get; init; }
     public int RouteTurn { get; init; }
     public bool OnlyDeathRoutesFound { get; init; }
 }
